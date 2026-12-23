@@ -3,11 +3,6 @@ main = "worker/src/index.js"
 compatibility_date = "2026-12-23"
 workers_dev = true
 
-[assets]
-directory = "./worker/public"
-binding = "ASSETS"
-not_found_handling = "single-page-application"
-
 [[d1_databases]]
 binding = "DB"
 database_name = "youtube-automation-agent"
