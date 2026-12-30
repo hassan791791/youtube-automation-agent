@@ -17,8 +17,8 @@ class CredentialManager {
   constructor(options = {}) {
     this.logger = new Logger('CredentialManager');
     this.workspaceId = options.workspaceId || 'default';
-    this.credentialsPath = options.credentialsPath || path.join(__dirname, '..', 'config', 'credentials.json');
-    this.tokensPath = options.tokensPath || path.join(__dirname, '..', 'config', 'tokens.json');
+    this.credentialsPath = options.credentialsPath || process.env.CREDENTIALS_PATH || path.join(__dirname, '..', 'config', 'credentials.json');
+    this.tokensPath = options.tokensPath || process.env.TOKENS_PATH || path.join(__dirname, '..', 'config', 'tokens.json');
     this.allowEnvFallback = options.allowEnvFallback !== false;
     this.quiet = Boolean(options.quiet);
     this.credentials = {};
