@@ -13,6 +13,13 @@ const GEMINI_DEFAULT_MODEL = GEMINI_MODELS[0];
 const GEMINI_THINKING_RETRY_MIN_TOKENS = 1024;
 
 const PROVIDERS = {
+  xai: {
+    name: 'xAI (Grok)',
+    baseURL: 'https://api.x.ai/v1',
+    defaultModel: 'grok-4.7',
+    models: ['grok-4.7', 'grok-4.6', 'grok-4.5'],
+    envKey: 'XAI_API_KEY',
+  },
   openai: {
     name: 'OpenAI',
     baseURL: 'https://api.openai.com/v1',
