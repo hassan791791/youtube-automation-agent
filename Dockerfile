@@ -11,6 +11,7 @@ WORKDIR /app
 # Install fonts and FFmpeg so slideshow rendering, kinetic captions, and Shorts work out of the box
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    yt-dlp \
     ca-certificates \
     curl \
     fonts-liberation \
