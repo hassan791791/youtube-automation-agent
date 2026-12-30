@@ -643,10 +643,52 @@ class AIVideoGenerator {
   }
 
   async generateVideo(script, visualAssets, audioPath, outputPath, options = {}) {
+    const requireRealFootage = options.requireRealFootage === true
+      || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
     this.logger.info('Generating video from assets...');
     this.lastVideoResult = null;
     this.slidePaths = null;
     try {
+      // Clips selected by an upstream research/analysis stage take priority over
+      // generated or generic stock footage. Each item must reference a local
+      // media file already obtained by the caller.
+      const analyzedClips = await this.validateAnalyzedClips(options.analyzedClips);
+      if (analyzedClips.length) {
+        const produced = await this.generateHybridVideo(
+          analyzedClips,
+          visualAssets,
+          audioPath,
+          outputPath,
+          analyzedClips.reduce((sum, clip) => sum + clip.duration, 0),
+          { ...options, allowStillFill: false }
+        );
+        this.lastVideoResult = {
+          requestedProvider: 'analyzed_source_clips',
+          actualProvider: 'local-ffmpeg',
+          model: 'source-footage-concat',
+          mode: 'analyzed_source_clips',
+          generatedSeconds: 0,
+          tasks: [],
+          scenes: analyzedClips.map((clip, index) => ({
+            index,
+            label: clip.label || `Source clip ${index + 1}`,
+            path: clip.path,
+            sourceUrl: clip.sourceUrl || null,
+            sourceTitle: clip.sourceTitle || null,
+            startSeconds: clip.startSeconds,
+            duration: clip.duration,
+            analysis: clip.analysis || null
+          }))
+        };
+        return produced;
+      }
+
+      // Strict real-footage mode means footage selected from analyzed source
+      // videos only. Do not silently substitute generated clips or generic stock.
+      if (requireRealFootage) {
+        throw new Error('Strict real-footage mode requires transcript-analyzed source clips; generated or generic stock footage is not an acceptable substitute.');
+      }
+
       if (this.mediaGeneration && options.productionId) {
         const generated = await this.mediaGeneration.generateClips({
           jobId: options.jobId || null,
@@ -732,6 +774,10 @@ class AIVideoGenerator {
         }
       }
 
+      if (requireRealFootage) {
+        throw new Error('Real-footage mode is enabled, but no usable video clips were found. Configure a real video source or provider; slideshow fallback is disabled.');
+      }
+
       const effectiveMotion = options.motionEffect || studioSettings.motionEffect || 'kenburns';
       const produced = await this.generateSlideshowVideo(script, visualAssets, audioPath, outputPath, {
         ...options,
@@ -754,7 +800,19 @@ class AIVideoGenerator {
       // reason inline. Previously the stack alone went to the file transport and
       // the console printed "Video generation failed:" with no detail.
       const reason = error && error.message ? error.message : String(error);
-      this.logger.error(`Video provider generation failed; using the local slideshow: ${reason}`, error);
+      this.logger.error(`Video provider generation failed${requireRealFootage ? ' in strict real-footage mode' : '; using the local slideshow'}: ${reason}`, error);
+      if (requireRealFootage) {
+        this.lastVideoResult = {
+          requestedProvider: this.lastVideoResult?.requestedProvider || 'real_footage',
+          actualProvider: 'none',
+          model: null,
+          mode: 'failed',
+          fallbackReason: reason,
+          tasks: [],
+          scenes: []
+        };
+        throw error;
+      }
       try {
         const produced = await this.generateSlideshowVideo(script, visualAssets, audioPath, outputPath, options);
         this.lastVideoResult = {
@@ -775,13 +833,48 @@ class AIVideoGenerator {
     }
   }
 
+  async validateAnalyzedClips(clips = []) {
+    if (!Array.isArray(clips)) return [];
+    const valid = [];
+    for (const clip of clips) {
+      if (!clip || typeof clip.path !== 'string' || !clip.path.trim()) continue;
+      const startSeconds = Math.max(0, Number(clip.startSeconds || 0));
+      const explicitDuration = Number(clip.duration);
+      const endSeconds = Number(clip.endSeconds);
+      const duration = Number.isFinite(explicitDuration) && explicitDuration > 0
+        ? explicitDuration
+        : Number.isFinite(endSeconds) && endSeconds > startSeconds
+          ? endSeconds - startSeconds
+          : 0;
+      if (!Number.isFinite(duration) || duration <= 0) continue;
+      try {
+        await fs.access(clip.path);
+        valid.push({
+          ...clip,
+          startSeconds,
+          duration: Math.min(duration, 3600),
+          loop: false
+        });
+      } catch (_error) {
+        this.logger.warn(`Skipping unavailable analyzed source clip: ${clip.path}`);
+      }
+    }
+    return valid;
+  }
+
   async generateHybridVideo(clips, visualAssets, audioPath, outputPath, totalDuration, options = {}) {
     if (!(await checkFFmpeg())) throw new Error(ffmpegInstallHint());
     const validImages = await this.filterLocalImageAssets(visualAssets);
-    const segments = clips.map(clip => ({ type: 'video', path: clip.path, duration: clip.duration }));
+    const segments = clips.map(clip => ({
+      type: 'video',
+      path: clip.path,
+      duration: clip.duration,
+      startSeconds: Number(clip.startSeconds || 0),
+      loop: clip.loop !== false
+    }));
     const generatedDuration = segments.reduce((sum, item) => sum + item.duration, 0);
     const remaining = Math.max(0, this.parseDurationSeconds(totalDuration) - generatedDuration);
-    if (remaining && validImages.length) {
+    if (remaining && validImages.length && options.allowStillFill !== false) {
       const perImage = Math.max(2, remaining / validImages.length);
       for (const imagePath of validImages) segments.push({ type: 'image', path: imagePath, duration: perImage });
     }
@@ -799,9 +892,14 @@ class AIVideoGenerator {
     for (const segment of segments) {
       const duration = Number(segment.duration).toFixed(2);
       if (segment.type === 'image') args.push('-loop', '1', '-t', duration, '-framerate', '30', '-i', segment.path);
-      // Loop short clips to fill their slot, but bound the input: an unbounded
-      // -stream_loop keeps FFmpeg decoding long after trim has what it needs.
-      else args.push('-stream_loop', '-1', '-t', duration, '-i', segment.path);
+      // An analyzed source clip is trimmed to the selected in-point and duration.
+      // Stock/generated clips without an in-point may loop to fill their slot.
+      else if (segment.loop === false) {
+        if (Number(segment.startSeconds) > 0) args.push('-ss', Number(segment.startSeconds).toFixed(3));
+        args.push('-t', duration, '-i', segment.path);
+      } else {
+        args.push('-stream_loop', '-1', '-t', duration, '-i', segment.path);
+      }
     }
     const filters = segments.map((segment, index) =>
       `[${index}:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,fps=30,format=yuv420p,trim=duration=${Number(segment.duration).toFixed(2)},setpts=PTS-STARTPTS[v${index}]`

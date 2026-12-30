@@ -53,6 +53,7 @@ jobs:
         run: |
           docker build --tag youtube-agent:ci .
           docker run --rm --network none -e HOST=127.0.0.1 youtube-agent:ci sh -ec '
+            yt-dlp --version
             node index.js &
             server=$!
             trap "kill $server 2>/dev/null || true" EXIT

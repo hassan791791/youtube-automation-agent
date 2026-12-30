@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const { Logger } = require('../utils/logger');
 const { AIVideoGenerator } = require('../utils/ai-video-generator');
+const { SourceVideoResearchService } = require('../utils/source-video-research-service');
 const { SceneRepairService, scriptScenes, timedScriptScenes } = require('../utils/scene-repair-service');
 
 class ProductionManagementAgent {
@@ -14,6 +15,7 @@ class ProductionManagementAgent {
     this.pipeline = [];
     this.assets = new Map();
     this.aiVideoGenerator = new AIVideoGenerator(credentials, { db, dataRoot: this.dataRoot });
+    this.sourceVideoResearch = new SourceVideoResearchService(credentials, { dataRoot: this.dataRoot });
     this.sceneRepair = new SceneRepairService(db, this.aiVideoGenerator, { logger: this.logger, dataRoot: this.dataRoot });
   }
 
@@ -87,7 +89,17 @@ class ProductionManagementAgent {
       productionData.captionStyle = captionStyle || process.env.DEFAULT_CAPTION_STYLE ||
         await this.db.getSetting?.('default_caption_style') || 'clean-bottom';
       productionData.motionEffect = motionEffect;
-      
+      productionData.requireRealFootage = contentData.requireRealFootage === true
+        || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
+      productionData.sourceClips = Array.isArray(contentData.sourceClips) ? contentData.sourceClips : [];
+
+      // Strict real-footage runs now research and analyze source videos when
+      // the caller has not already supplied curated sourceClips.
+      if (productionData.requireRealFootage && productionData.sourceClips.length === 0) {
+        this.logger.info('Researching Creative Commons source videos and selecting transcript-backed segments...');
+        productionData.sourceClips = await this.sourceVideoResearch.discoverAndAnalyze(script);
+      }
+
       // Add to pipeline
       this.pipeline.push(productionData);
       
@@ -260,6 +272,9 @@ class ProductionManagementAgent {
       const visualAssets = [];
       const profile = await this.db.getChannelProfile?.() || {};
       const visualStyle = profile.visual_style || 'ethereal';
+      // Preserve source clips selected by the research/curation stage while
+      // refreshing the generated visual assets for this production.
+      const sourceClips = productionData.assets?.video?.sourceClips || productionData.sourceClips || [];
       
       for (const prompt of visualPrompts) {
         const assets = await this.aiVideoGenerator.generateVisualAssets(prompt, visualStyle, 1);
@@ -267,6 +282,7 @@ class ProductionManagementAgent {
       }
       
       productionData.assets.video = {
+        sourceClips,
         visualAssets: visualAssets,
         duration: productionData.estimatedDuration,
         format: 'mp4',
@@ -459,7 +475,10 @@ class ProductionManagementAgent {
       const finalVideoPath = path.join(this.dataRoot || path.join(__dirname, '..', 'data'), 'videos', `${productionData.id}_final.mp4`);
       const narrationReady = await this.aiVideoGenerator.isUsableAudioFile(productionData.assets.audio?.path);
       if (!narrationReady && productionData.assets.audio?.intentionalSilence !== true) {
+        const requireRealFootage = productionData.requireRealFootage === true
+          || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
         this.logger.warn('Final assembly is blocked until narration succeeds or the operator explicitly confirms an intentional silent video.');
+        if (requireRealFootage) throw new Error('Strict real-footage production also requires usable narration audio');
         return await this.simulateVideoAssembly(productionData, 'Narration is missing');
       }
 
@@ -476,7 +495,10 @@ class ProductionManagementAgent {
           estimatedDuration: productionData.assets.audio.measuredSeconds || productionData.estimatedDuration,
           allowSilent: productionData.assets.audio.intentionalSilence === true,
           captionStyle: productionData.captionStyle,
-          motionEffect: productionData.motionEffect
+          motionEffect: productionData.motionEffect,
+          analyzedClips: productionData.assets.video.sourceClips || [],
+          requireRealFootage: productionData.requireRealFootage === true
+            || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true'
         }
       );
 
@@ -499,15 +521,19 @@ class ProductionManagementAgent {
       };
       productionData.containsSyntheticMedia = Boolean(
         this.aiVideoGenerator.lastVideoResult?.actualProvider &&
-        !['slideshow', 'simulation'].includes(this.aiVideoGenerator.lastVideoResult.actualProvider)
+        !['slideshow', 'simulation'].includes(this.aiVideoGenerator.lastVideoResult.actualProvider) &&
+        this.aiVideoGenerator.lastVideoResult?.mode !== 'analyzed_source_clips'
       );
       
       this.logger.info('AI video assembly complete');
       return finalVideoPath;
     } catch (error) {
       this.logger.error('AI video assembly failed:', error);
-      // Fallback to simulation
-      return await this.simulateVideoAssembly(productionData);
+      const requireRealFootage = productionData.requireRealFootage === true
+        || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
+      if (requireRealFootage) throw error;
+      // Fallback to simulation only when strict real-footage output is not required.
+      return await this.simulateVideoAssembly(productionData, error.message);
     }
   }
 
