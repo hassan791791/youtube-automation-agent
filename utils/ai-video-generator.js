@@ -846,7 +846,8 @@ class AIVideoGenerator {
         valid.push({
           ...clip,
           startSeconds,
-          duration: Math.min(duration, 3600)
+          duration: Math.min(duration, 3600),
+          loop: false
         });
       } catch (_error) {
         this.logger.warn(`Skipping unavailable analyzed source clip: ${clip.path}`);
@@ -862,7 +863,8 @@ class AIVideoGenerator {
       type: 'video',
       path: clip.path,
       duration: clip.duration,
-      startSeconds: Number(clip.startSeconds || 0)
+      startSeconds: Number(clip.startSeconds || 0),
+      loop: clip.loop !== false
     }));
     const generatedDuration = segments.reduce((sum, item) => sum + item.duration, 0);
     const remaining = Math.max(0, this.parseDurationSeconds(totalDuration) - generatedDuration);
@@ -886,8 +888,9 @@ class AIVideoGenerator {
       if (segment.type === 'image') args.push('-loop', '1', '-t', duration, '-framerate', '30', '-i', segment.path);
       // An analyzed source clip is trimmed to the selected in-point and duration.
       // Stock/generated clips without an in-point may loop to fill their slot.
-      else if (Number(segment.startSeconds) > 0) {
-        args.push('-ss', Number(segment.startSeconds).toFixed(3), '-t', duration, '-i', segment.path);
+      else if (segment.loop === false) {
+        if (Number(segment.startSeconds) > 0) args.push('-ss', Number(segment.startSeconds).toFixed(3));
+        args.push('-t', duration, '-i', segment.path);
       } else {
         args.push('-stream_loop', '-1', '-t', duration, '-i', segment.path);
       }
