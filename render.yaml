@@ -13,6 +13,10 @@ services:
         generateValue: true
       - key: VIDEO_PROVIDER
         value: slideshow
+      - key: REQUIRE_REAL_FOOTAGE
+        value: "true"
+      - key: SOURCE_VIDEO_MAX
+        value: "4"
       - key: VIDEO_MOTION_EFFECT
         value: kenburns
       - key: GEMINI_API_KEY
