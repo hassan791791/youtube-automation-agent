@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const { Logger } = require('../utils/logger');
 const { AIVideoGenerator } = require('../utils/ai-video-generator');
+const { SourceVideoResearchService } = require('../utils/source-video-research-service');
 const { SceneRepairService, scriptScenes, timedScriptScenes } = require('../utils/scene-repair-service');
 
 class ProductionManagementAgent {
@@ -14,6 +15,7 @@ class ProductionManagementAgent {
     this.pipeline = [];
     this.assets = new Map();
     this.aiVideoGenerator = new AIVideoGenerator(credentials, { db, dataRoot: this.dataRoot });
+    this.sourceVideoResearch = new SourceVideoResearchService(credentials, { dataRoot: this.dataRoot });
     this.sceneRepair = new SceneRepairService(db, this.aiVideoGenerator, { logger: this.logger, dataRoot: this.dataRoot });
   }
 
@@ -87,7 +89,17 @@ class ProductionManagementAgent {
       productionData.captionStyle = captionStyle || process.env.DEFAULT_CAPTION_STYLE ||
         await this.db.getSetting?.('default_caption_style') || 'clean-bottom';
       productionData.motionEffect = motionEffect;
-      
+      productionData.requireRealFootage = contentData.requireRealFootage === true
+        || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
+      productionData.sourceClips = Array.isArray(contentData.sourceClips) ? contentData.sourceClips : [];
+
+      // Strict real-footage runs now research and analyze source videos when
+      // the caller has not already supplied curated sourceClips.
+      if (productionData.requireRealFootage && productionData.sourceClips.length === 0) {
+        this.logger.info('Researching Creative Commons source videos and selecting transcript-backed segments...');
+        productionData.sourceClips = await this.sourceVideoResearch.discoverAndAnalyze(script);
+      }
+
       // Add to pipeline
       this.pipeline.push(productionData);
       
