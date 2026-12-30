@@ -260,6 +260,9 @@ class ProductionManagementAgent {
       const visualAssets = [];
       const profile = await this.db.getChannelProfile?.() || {};
       const visualStyle = profile.visual_style || 'ethereal';
+      // Preserve source clips selected by the research/curation stage while
+      // refreshing the generated visual assets for this production.
+      const sourceClips = productionData.assets?.video?.sourceClips || productionData.sourceClips || [];
       
       for (const prompt of visualPrompts) {
         const assets = await this.aiVideoGenerator.generateVisualAssets(prompt, visualStyle, 1);
@@ -267,6 +270,7 @@ class ProductionManagementAgent {
       }
       
       productionData.assets.video = {
+        sourceClips,
         visualAssets: visualAssets,
         duration: productionData.estimatedDuration,
         format: 'mp4',
@@ -476,7 +480,10 @@ class ProductionManagementAgent {
           estimatedDuration: productionData.assets.audio.measuredSeconds || productionData.estimatedDuration,
           allowSilent: productionData.assets.audio.intentionalSilence === true,
           captionStyle: productionData.captionStyle,
-          motionEffect: productionData.motionEffect
+          motionEffect: productionData.motionEffect,
+          analyzedClips: productionData.assets.video.sourceClips || [],
+          requireRealFootage: productionData.requireRealFootage === true
+            || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true'
         }
       );
 
@@ -499,15 +506,19 @@ class ProductionManagementAgent {
       };
       productionData.containsSyntheticMedia = Boolean(
         this.aiVideoGenerator.lastVideoResult?.actualProvider &&
-        !['slideshow', 'simulation'].includes(this.aiVideoGenerator.lastVideoResult.actualProvider)
+        !['slideshow', 'simulation'].includes(this.aiVideoGenerator.lastVideoResult.actualProvider) &&
+        this.aiVideoGenerator.lastVideoResult?.mode !== 'analyzed_source_clips'
       );
       
       this.logger.info('AI video assembly complete');
       return finalVideoPath;
     } catch (error) {
       this.logger.error('AI video assembly failed:', error);
-      // Fallback to simulation
-      return await this.simulateVideoAssembly(productionData);
+      const requireRealFootage = productionData.requireRealFootage === true
+        || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
+      if (requireRealFootage) throw error;
+      // Fallback to simulation only when strict real-footage output is not required.
+      return await this.simulateVideoAssembly(productionData, error.message);
     }
   }
 
