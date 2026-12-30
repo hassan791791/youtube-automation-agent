@@ -17,6 +17,10 @@ services:
         value: "true"
       - key: SOURCE_VIDEO_MAX
         value: "4"
+      - key: CREDENTIALS_PATH
+        value: /app/data/config/credentials.json
+      - key: TOKENS_PATH
+        value: /app/data/config/tokens.json
       - key: VIDEO_MOTION_EFFECT
         value: kenburns
       - key: GEMINI_API_KEY
