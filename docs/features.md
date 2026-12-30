@@ -247,3 +247,22 @@ Recommendations require at least two real measurements, and format or style comp
 The dashboard calculates setup, first-real-MP4, approval, publication, and repeat-generation milestones locally from SQLite and files on disk. A video counts only when a non-simulated `.mp4` with an MP4 container signature still exists.
 
 Anonymous milestone reporting is disabled by default and has no built-in collector. It activates only when you explicitly set both `ANONYMOUS_TELEMETRY_ENABLED` and `ANONYMOUS_TELEMETRY_ENDPOINT`. The allowlisted payload contains the milestone name and time, YouTube Automation Agent version, OS family, Node major version, and a random installation ID. It never includes credentials, channel data, prompts, topics, titles, filenames, or video contents.
+
+## Assembling analyzed source footage
+
+The video renderer accepts a ranked/curated list of source clips from an upstream research or video-analysis stage through `AIVideoGenerator.generateVideo(..., options)` using `options.analyzedClips`. Each item must point to a media file already available locally:
+
+```js
+{
+  path: '/absolute/path/to/source-video.mp4',
+  startSeconds: 42.5,       // optional source in-point; defaults to 0
+  endSeconds: 57.0,         // optional; used when duration is omitted
+  duration: 14.5,           // optional when endSeconds is provided
+  sourceUrl: 'https://…',   // optional provenance
+  sourceTitle: 'Source title',
+  label: 'Selected segment',
+  analysis: 'Why this segment was selected'
+}
+```
+
+The renderer validates local files, cuts each selected interval with FFmpeg, concatenates the actual video segments, and retains source metadata in `lastVideoResult.scenes`. These curated clips take priority over generated or generic stock clips. This is an integration point for a research/analysis stage; it does not itself crawl YouTube or download arbitrary remote videos. The caller must supply the media files and verified in/out points. Set `REQUIRE_REAL_FOOTAGE=true` to fail rather than silently substitute a slideshow when no usable video clips are supplied.
