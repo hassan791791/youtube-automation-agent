@@ -92,10 +92,16 @@ class SourceVideoResearchService {
         const prompt = 'Select up to two relevant 5-35 second excerpts for a documentary about ' + title + '. Source title: ' + source.title + '. Transcript with timestamps:\n' + transcript.slice(0, 16000) +
           '\nReturn JSON only: {"segments":[{"startSeconds":0,"endSeconds":10,"label":"...","reason":"...","transcriptExcerpt":"..."}]}. Use only supplied timestamps and words. Return an empty segments array if irrelevant.';
         const result = parseJson(await this.ai.generateText(prompt, { maxTokens: 1400, temperature: 0.1 }));
+        const transcriptEnd = cues.length ? cues[cues.length - 1].end : 0;
         for (const segment of (result.segments || []).slice(0, 2)) {
           const start = Number(segment.startSeconds);
           const end = Number(segment.endSeconds);
-          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start < 4) continue;
+          const excerpt = String(segment.transcriptExcerpt || '').trim().toLowerCase();
+          const overlapsTranscript = cues.some(cue => cue.end > start && cue.start < end);
+          const excerptGrounded = excerpt.length >= 12 && transcript.toLowerCase().includes(excerpt);
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start ||
+              end - start < 5 || end - start > 35 || end > transcriptEnd + 0.5 ||
+              !overlapsTranscript || !excerptGrounded) continue;
           clips.push({
             path: path.join(dir, video), startSeconds: start, endSeconds: end, duration: end - start,
             sourceUrl: source.url, sourceTitle: source.title, sourceChannel: source.channel,
