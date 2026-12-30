@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - feature/freebuff-adaptation
   pull_request:
     branches:
       - master
