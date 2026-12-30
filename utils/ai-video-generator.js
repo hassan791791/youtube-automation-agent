@@ -649,6 +649,40 @@ class AIVideoGenerator {
     this.lastVideoResult = null;
     this.slidePaths = null;
     try {
+      // Clips selected by an upstream research/analysis stage take priority over
+      // generated or generic stock footage. Each item must reference a local
+      // media file already obtained by the caller.
+      const analyzedClips = await this.validateAnalyzedClips(options.analyzedClips);
+      if (analyzedClips.length) {
+        const produced = await this.generateHybridVideo(
+          analyzedClips,
+          visualAssets,
+          audioPath,
+          outputPath,
+          options.estimatedDuration || analyzedClips.reduce((sum, clip) => sum + clip.duration, 0),
+          options
+        );
+        this.lastVideoResult = {
+          requestedProvider: 'analyzed_source_clips',
+          actualProvider: 'local-ffmpeg',
+          model: 'source-footage-concat',
+          mode: 'analyzed_source_clips',
+          generatedSeconds: 0,
+          tasks: [],
+          scenes: analyzedClips.map((clip, index) => ({
+            index,
+            label: clip.label || `Source clip ${index + 1}`,
+            path: clip.path,
+            sourceUrl: clip.sourceUrl || null,
+            sourceTitle: clip.sourceTitle || null,
+            startSeconds: clip.startSeconds,
+            duration: clip.duration,
+            analysis: clip.analysis || null
+          }))
+        };
+        return produced;
+      }
+
       if (this.mediaGeneration && options.productionId) {
         const generated = await this.mediaGeneration.generateClips({
           jobId: options.jobId || null,
@@ -793,10 +827,43 @@ class AIVideoGenerator {
     }
   }
 
+  async validateAnalyzedClips(clips = []) {
+    if (!Array.isArray(clips)) return [];
+    const valid = [];
+    for (const clip of clips) {
+      if (!clip || typeof clip.path !== 'string' || !clip.path.trim()) continue;
+      const startSeconds = Math.max(0, Number(clip.startSeconds || 0));
+      const explicitDuration = Number(clip.duration);
+      const endSeconds = Number(clip.endSeconds);
+      const duration = Number.isFinite(explicitDuration) && explicitDuration > 0
+        ? explicitDuration
+        : Number.isFinite(endSeconds) && endSeconds > startSeconds
+          ? endSeconds - startSeconds
+          : 0;
+      if (!Number.isFinite(duration) || duration <= 0) continue;
+      try {
+        await fs.access(clip.path);
+        valid.push({
+          ...clip,
+          startSeconds,
+          duration: Math.min(duration, 3600)
+        });
+      } catch (_error) {
+        this.logger.warn(`Skipping unavailable analyzed source clip: ${clip.path}`);
+      }
+    }
+    return valid;
+  }
+
   async generateHybridVideo(clips, visualAssets, audioPath, outputPath, totalDuration, options = {}) {
     if (!(await checkFFmpeg())) throw new Error(ffmpegInstallHint());
     const validImages = await this.filterLocalImageAssets(visualAssets);
-    const segments = clips.map(clip => ({ type: 'video', path: clip.path, duration: clip.duration }));
+    const segments = clips.map(clip => ({
+      type: 'video',
+      path: clip.path,
+      duration: clip.duration,
+      startSeconds: Number(clip.startSeconds || 0)
+    }));
     const generatedDuration = segments.reduce((sum, item) => sum + item.duration, 0);
     const remaining = Math.max(0, this.parseDurationSeconds(totalDuration) - generatedDuration);
     if (remaining && validImages.length) {
@@ -817,9 +884,13 @@ class AIVideoGenerator {
     for (const segment of segments) {
       const duration = Number(segment.duration).toFixed(2);
       if (segment.type === 'image') args.push('-loop', '1', '-t', duration, '-framerate', '30', '-i', segment.path);
-      // Loop short clips to fill their slot, but bound the input: an unbounded
-      // -stream_loop keeps FFmpeg decoding long after trim has what it needs.
-      else args.push('-stream_loop', '-1', '-t', duration, '-i', segment.path);
+      // An analyzed source clip is trimmed to the selected in-point and duration.
+      // Stock/generated clips without an in-point may loop to fill their slot.
+      else if (Number(segment.startSeconds) > 0) {
+        args.push('-ss', Number(segment.startSeconds).toFixed(3), '-t', duration, '-i', segment.path);
+      } else {
+        args.push('-stream_loop', '-1', '-t', duration, '-i', segment.path);
+      }
     }
     const filters = segments.map((segment, index) =>
       `[${index}:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,fps=30,format=yuv420p,trim=duration=${Number(segment.duration).toFixed(2)},setpts=PTS-STARTPTS[v${index}]`
