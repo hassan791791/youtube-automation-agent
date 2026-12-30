@@ -25,6 +25,8 @@ services:
       - OLLAMA_MODEL=${OLLAMA_MODEL:-}
       - KOKORO_TTS_URL=${KOKORO_TTS_URL:-}
       - VIDEO_PROVIDER=${VIDEO_PROVIDER:-slideshow}
+      - REQUIRE_REAL_FOOTAGE=${REQUIRE_REAL_FOOTAGE:-true}
+      - SOURCE_VIDEO_MAX=${SOURCE_VIDEO_MAX:-4}
       - VIDEO_MOTION_EFFECT=${VIDEO_MOTION_EFFECT:-kenburns}
       - CHANNEL_NAME=${CHANNEL_NAME:-Your Channel Name}
     volumes:
