@@ -659,8 +659,8 @@ class AIVideoGenerator {
           visualAssets,
           audioPath,
           outputPath,
-          options.estimatedDuration || analyzedClips.reduce((sum, clip) => sum + clip.duration, 0),
-          options
+          analyzedClips.reduce((sum, clip) => sum + clip.duration, 0),
+          { ...options, allowStillFill: false }
         );
         this.lastVideoResult = {
           requestedProvider: 'analyzed_source_clips',
@@ -868,7 +868,7 @@ class AIVideoGenerator {
     }));
     const generatedDuration = segments.reduce((sum, item) => sum + item.duration, 0);
     const remaining = Math.max(0, this.parseDurationSeconds(totalDuration) - generatedDuration);
-    if (remaining && validImages.length) {
+    if (remaining && validImages.length && options.allowStillFill !== false) {
       const perImage = Math.max(2, remaining / validImages.length);
       for (const imagePath of validImages) segments.push({ type: 'image', path: imagePath, duration: perImage });
     }
