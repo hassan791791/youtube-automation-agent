@@ -475,7 +475,10 @@ class ProductionManagementAgent {
       const finalVideoPath = path.join(this.dataRoot || path.join(__dirname, '..', 'data'), 'videos', `${productionData.id}_final.mp4`);
       const narrationReady = await this.aiVideoGenerator.isUsableAudioFile(productionData.assets.audio?.path);
       if (!narrationReady && productionData.assets.audio?.intentionalSilence !== true) {
+        const requireRealFootage = productionData.requireRealFootage === true
+          || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
         this.logger.warn('Final assembly is blocked until narration succeeds or the operator explicitly confirms an intentional silent video.');
+        if (requireRealFootage) throw new Error('Strict real-footage production also requires usable narration audio');
         return await this.simulateVideoAssembly(productionData, 'Narration is missing');
       }
 
