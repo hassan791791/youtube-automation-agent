@@ -643,6 +643,8 @@ class AIVideoGenerator {
   }
 
   async generateVideo(script, visualAssets, audioPath, outputPath, options = {}) {
+    const requireRealFootage = options.requireRealFootage === true
+      || String(process.env.REQUIRE_REAL_FOOTAGE || '').trim().toLowerCase() === 'true';
     this.logger.info('Generating video from assets...');
     this.lastVideoResult = null;
     this.slidePaths = null;
@@ -732,6 +734,10 @@ class AIVideoGenerator {
         }
       }
 
+      if (requireRealFootage) {
+        throw new Error('Real-footage mode is enabled, but no usable video clips were found. Configure a real video source or provider; slideshow fallback is disabled.');
+      }
+
       const effectiveMotion = options.motionEffect || studioSettings.motionEffect || 'kenburns';
       const produced = await this.generateSlideshowVideo(script, visualAssets, audioPath, outputPath, {
         ...options,
@@ -754,7 +760,19 @@ class AIVideoGenerator {
       // reason inline. Previously the stack alone went to the file transport and
       // the console printed "Video generation failed:" with no detail.
       const reason = error && error.message ? error.message : String(error);
-      this.logger.error(`Video provider generation failed; using the local slideshow: ${reason}`, error);
+      this.logger.error(`Video provider generation failed${requireRealFootage ? ' in strict real-footage mode' : '; using the local slideshow'}: ${reason}`, error);
+      if (requireRealFootage) {
+        this.lastVideoResult = {
+          requestedProvider: this.lastVideoResult?.requestedProvider || 'real_footage',
+          actualProvider: 'none',
+          model: null,
+          mode: 'failed',
+          fallbackReason: reason,
+          tasks: [],
+          scenes: []
+        };
+        throw error;
+      }
       try {
         const produced = await this.generateSlideshowVideo(script, visualAssets, audioPath, outputPath, options);
         this.lastVideoResult = {
@@ -1098,54 +1116,3 @@ class AIVideoGenerator {
 
       const prompt = `YouTube thumbnail for "${script.title}", ${style} style, eye-catching, high contrast text, professional design, clickable, engaging`;
       const thumbnailPath = path.join(this.dataRoot, 'assets', `thumbnail_${Date.now()}.png`);
-
-      await this.generateImage(prompt, thumbnailPath);
-      const metadata = await sharp(thumbnailPath).metadata();
-
-      return {
-        path: thumbnailPath,
-        dimensions: { width: metadata.width, height: metadata.height },
-        fileSize: await this.getFileSize(thumbnailPath)
-      };
-    } catch (error) {
-      this.logger.error('Thumbnail generation failed:', error);
-      return null;
-    }
-  }
-
-  async getFileSize(filePath) {
-    const stats = await fs.stat(filePath);
-    return stats.size;
-  }
-
-  // Simulation methods for when APIs are not available
-  async simulateTTSGeneration(text, outputPath) {
-    this.logger.info('Simulating TTS generation...');
-    
-    const infoPath = outputPath + '.info';
-    await fs.writeFile(infoPath, JSON.stringify({
-      message: 'AI TTS audio would be generated here',
-      text: text.substring(0, 100) + '...',
-      timestamp: new Date().toISOString()
-    }, null, 2));
-    
-    return infoPath;
-  }
-
-  async simulateVideoGeneration(script, visualAssets, audioPath, outputPath) {
-    this.logger.info('Simulating video generation...');
-    
-    const infoPath = outputPath + '.info';
-    await fs.writeFile(infoPath, JSON.stringify({
-      message: 'AI video would be generated here',
-      script: script.title,
-      visualAssets: visualAssets.length,
-      audioPath: audioPath,
-      timestamp: new Date().toISOString()
-    }, null, 2));
-    
-    return infoPath;
-  }
-}
-
-module.exports = { AIVideoGenerator, describeImageProviderError };
