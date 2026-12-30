@@ -1116,3 +1116,54 @@ class AIVideoGenerator {
 
       const prompt = `YouTube thumbnail for "${script.title}", ${style} style, eye-catching, high contrast text, professional design, clickable, engaging`;
       const thumbnailPath = path.join(this.dataRoot, 'assets', `thumbnail_${Date.now()}.png`);
+
+      await this.generateImage(prompt, thumbnailPath);
+      const metadata = await sharp(thumbnailPath).metadata();
+
+      return {
+        path: thumbnailPath,
+        dimensions: { width: metadata.width, height: metadata.height },
+        fileSize: await this.getFileSize(thumbnailPath)
+      };
+    } catch (error) {
+      this.logger.error('Thumbnail generation failed:', error);
+      return null;
+    }
+  }
+
+  async getFileSize(filePath) {
+    const stats = await fs.stat(filePath);
+    return stats.size;
+  }
+
+  // Simulation methods for when APIs are not available
+  async simulateTTSGeneration(text, outputPath) {
+    this.logger.info('Simulating TTS generation...');
+    
+    const infoPath = outputPath + '.info';
+    await fs.writeFile(infoPath, JSON.stringify({
+      message: 'AI TTS audio would be generated here',
+      text: text.substring(0, 100) + '...',
+      timestamp: new Date().toISOString()
+    }, null, 2));
+    
+    return infoPath;
+  }
+
+  async simulateVideoGeneration(script, visualAssets, audioPath, outputPath) {
+    this.logger.info('Simulating video generation...');
+    
+    const infoPath = outputPath + '.info';
+    await fs.writeFile(infoPath, JSON.stringify({
+      message: 'AI video would be generated here',
+      script: script.title,
+      visualAssets: visualAssets.length,
+      audioPath: audioPath,
+      timestamp: new Date().toISOString()
+    }, null, 2));
+    
+    return infoPath;
+  }
+}
+
+module.exports = { AIVideoGenerator, describeImageProviderError };
