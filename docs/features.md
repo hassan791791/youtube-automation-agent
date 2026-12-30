@@ -250,7 +250,7 @@ Anonymous milestone reporting is disabled by default and has no built-in collect
 
 ## Assembling analyzed source footage
 
-The video renderer accepts a ranked/curated list of source clips from an upstream research or video-analysis stage through `AIVideoGenerator.generateVideo(..., options)` using `options.analyzedClips`. Each item must point to a media file already available locally:
+The production pipeline preserves a ranked/curated list of source clips supplied by an upstream research or video-analysis stage in `productionData.assets.video.sourceClips` and passes it to `AIVideoGenerator.generateVideo(..., options)` as `options.analyzedClips`. Each item must point to a media file already available locally:
 
 ```js
 {
@@ -265,4 +265,4 @@ The video renderer accepts a ranked/curated list of source clips from an upstrea
 }
 ```
 
-The renderer validates local files, cuts each selected interval with FFmpeg, concatenates the actual video segments, and retains source metadata in `lastVideoResult.scenes`. These curated clips take priority over generated or generic stock clips. This is an integration point for a research/analysis stage; it does not itself crawl YouTube or download arbitrary remote videos. The caller must supply the media files and verified in/out points. Set `REQUIRE_REAL_FOOTAGE=true` to fail rather than silently substitute a slideshow when no usable video clips are supplied.
+The production manager preserves these clips when it generates other visual assets and passes them into final assembly. The renderer validates local files, cuts each selected interval with FFmpeg, concatenates the actual video segments without still-image filler, and retains source metadata in `lastVideoResult.scenes`. These curated clips take priority over generated or generic stock clips. This is an integration point for a research/analysis stage; it does not itself crawl YouTube or download arbitrary remote videos. The upstream stage must supply the media files and verified in/out points. Set `REQUIRE_REAL_FOOTAGE=true` to fail rather than silently substitute a slideshow or simulated output when no usable video clips are supplied.
