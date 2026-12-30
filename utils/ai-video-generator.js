@@ -683,6 +683,12 @@ class AIVideoGenerator {
         return produced;
       }
 
+      // Strict real-footage mode means footage selected from analyzed source
+      // videos only. Do not silently substitute generated clips or generic stock.
+      if (requireRealFootage) {
+        throw new Error('Strict real-footage mode requires transcript-analyzed source clips; generated or generic stock footage is not an acceptable substitute.');
+      }
+
       if (this.mediaGeneration && options.productionId) {
         const generated = await this.mediaGeneration.generateClips({
           jobId: options.jobId || null,
